@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-title" content="دفتر الرسم" />
+  <meta name="application-name" content="دفتر الرسم" />
+  <title>دفتر الرسم</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #18191c;
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: hidden;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 10px;
+      background: #23252a;
+      border-bottom: 1px solid #34373f;
+    }
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #2c2f36;
+      padding: 4px 8px;
+      border-radius: 8px;
+    }
+    button, select, input[type="color"] {
+      border: 1px solid #454954;
+      background: #363a43;
+      color: #fff;
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button.active {
+      background: #2563eb;
+      border-color: #3b82f6;
+    }
+    input[type="color"] {
+      width: 34px;
+      height: 28px;
+      padding: 0;
+      border: none;
+      background: transparent;
+    }
+    input[type="range"] { width: 75px; }
+    .canvas-wrap {
+      flex: 1;
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      background: #121316;
+      overflow: hidden;
+    }
+    canvas {
+      background: #ffffff;
+      touch-action: none;
+      box-shadow: 0 8px 28px rgba(0,0,0,0.45);
+      max-width: 100%;
+      max-height: 100%;
+    }
+    label.file-btn {
+      border: 1px solid #454954;
+      background: #363a43;
+      color: #fff;
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    input[type="file"] { display: none; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="group">
+      <button id="toolPen" class="active" type="button">قلم</button>
+      <button id="toolMarker" type="button">ماركر</button>
+      <button id="toolEraser" type="button">ممحاة</button>
+    </div>
+
+    <div class="group">
+      <input id="colorPicker" type="color" value="#111827" title="اختر لوناً" />
+      <button class="swatch" data-color="#111827" style="background:#111827;width:22px;height:22px;padding:0;" type="button"></button>
+      <button class="swatch" data-color="#dc2626" style="background:#dc2626;width:22px;height:22px;padding:0;" type="button"></button>
+      <button class="swatch" data-color="#16a34a" style="background:#16a34a;width:22px;height:22px;padding:0;" type="button"></button>
+      <button class="swatch" data-color="#2563eb" style="background:#2563eb;width:22px;height:22px;padding:0;" type="button"></button>
+      <button class="swatch" data-color="#eab308" style="background:#eab308;width:22px;height:22px;padding:0;" type="button"></button>
+    </div>
+
+    <div class="group">
+      <span>السمك</span>
+      <input id="sizeSlider" type="range" min="1" max="45" value="4" />
+      <span id="sizeVal">4</span>
+    </div>
+
+    <div class="group">
+      <select id="pageStyle">
+        <option value="blank">صفحة بيضاء</option>
+        <option value="lined">صفحة مسطرة</option>
+        <option value="grid">شبكة مربعات</option>
+        <option value="dots">صفحة منقطة</option>
+      </select>
+    </div>
+
+    <div class="group">
+      <button id="undoBtn" type="button">تراجع</button>
+      <button id="redoBtn" type="button">إعادة</button>
+      <button id="clearBtn" type="button">مسح</button>
+      <label class="file-btn" for="imageInput">فتح صورة</label>
+      <input id="imageInput" type="file" accept="image/*" />
+      <button id="saveBtn" type="button">حفظ PNG</button>
+    </div>
+  </div>
+
+  <div class="canvas-wrap">
+    <canvas id="board" width="1200" height="800"></canvas>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('board');
+    const ctx = canvas.getContext('2d');
+    const colorPicker = document.getElementById('colorPicker');
+    const sizeSlider = document.getElementById('sizeSlider');
+    const sizeVal = document.getElementById('sizeVal');
+    const pageStyleSelect = document.getElementById('pageStyle');
+    const imageInput = document.getElementById('imageInput');
+
+    let tool = 'pen';
+    let color = colorPicker.value;
+    let size = Number(sizeSlider.value);
+    let pageStyle = 'blank';
+    let bgImage = null;
+    let strokes = [];
+    let undone = [];
+    let currentStroke = null;
+    let drawing = false;
+
+    function setActiveTool(newTool) {
+      tool = newTool;
+      ['pen', 'marker', 'eraser'].forEach(t => {
+        document.getElementById('tool' + t[0].toUpperCase() + t.slice(1))
+          .classList.toggle('active', t === newTool);
+      });
+    }
+
+    document.getElementById('toolPen').onclick = () => setActiveTool('pen');
+    document.getElementById('toolMarker').onclick = () => setActiveTool('marker');
+    document.getElementById('toolEraser').onclick = () => setActiveTool('eraser');
+
+    colorPicker.oninput = (e) => {
+      color = e.target.value;
+      if (tool === 'eraser') setActiveTool('pen');
+    };
+
+    document.querySelectorAll('.swatch').forEach(btn => {
+      btn.onclick = () => {
+        color = btn.dataset.color;
+        colorPicker.value = color;
+        if (tool === 'eraser') setActiveTool('pen');
+      };
+    });
+
+    sizeSlider.oninput = (e) => {
+      size = Number(e.target.value);
+      sizeVal.textContent = size;
+    };
+
+    pageStyleSelect.onchange = (e) => {
+      pageStyle = e.target.value;
+      render();
+    };
+
+    function drawPageBackground() {
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (bgImage) {
+        const scale = Math.min(canvas.width / bgImage.width, canvas.height / bgImage.height);
+        const w = bgImage.width * scale;
+        const h = bgImage.height * scale;
+        const x = (canvas.width - w) / 2;
+        const y = (canvas.height - h) / 2;
+        ctx.drawImage(bgImage, x, y, w, h);
+      }
+
+      if (pageStyle === 'lined') {
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1;
+        for (let y = 40; y < canvas.height; y += 32) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(canvas.width, y);
+          ctx.stroke();
+        }
+      } else if (pageStyle === 'grid') {
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1;
+        for (let x = 0; x < canvas.width; x += 32) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+        }
+        for (let y = 0; y < canvas.height; y += 32) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+        }
+      } else if (pageStyle === 'dots') {
+        ctx.fillStyle = '#94a3b8';
+        for (let x = 24; x < canvas.width; x += 28) {
+          for (let y = 24; y < canvas.height; y += 28) {
+            ctx.beginPath();
+            ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    function drawStroke(s) {
+      if (!s || s.points.length === 0) return;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      if (s.tool === 'eraser') {
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = s.size * 2;
+      } else if (s.tool === 'marker') {
+        ctx.globalAlpha = 0.35;
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = s.size * 2.4;
+      } else {
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = s.size;
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(s.points[0].x, s.points[0].y);
+      for (let i = 1; i < s.points.length; i++) {
+        ctx.lineTo(s.points[i].x, s.points[i].y);
+      }
+      if (s.points.length === 1) {
+        ctx.lineTo(s.points[0].x + 0.1, s.points[0].y + 0.1);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function render() {
+      drawPageBackground();
+      for (const s of strokes) drawStroke(s);
+      if (currentStroke) drawStroke(currentStroke);
+    }
+
+    function getPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const scaleY = canvas.height / rect.height;
+      return {
+        x: (e.clientX - rect.left) * scaleX,
+        y: (e.clientY - rect.top) * scaleY
+      };
+    }
+
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      drawing = true;
+      undone = [];
+      currentStroke = {
+        tool,
+        color,
+        size,
+        points: [getPos(e)]
+      };
+      render();
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!drawing || !currentStroke) return;
+      currentStroke.points.push(getPos(e));
+      render();
+    });
+
+    function finishStroke() {
+      if (!drawing) return;
+      drawing = false;
+      if (currentStroke && currentStroke.points.length > 0) {
+        strokes.push(currentStroke);
+      }
+      currentStroke = null;
+      render();
+    }
+
+    canvas.addEventListener('pointerup', finishStroke);
+    canvas.addEventListener('pointercancel', finishStroke);
+
+    document.getElementById('undoBtn').onclick = () => {
+      if (strokes.length > 0) {
+        undone.push(strokes.pop());
+        render();
+      }
+    };
+
+    document.getElementById('redoBtn').onclick = () => {
+      if (undone.length > 0) {
+        strokes.push(undone.pop());
+        render();
+      }
+    };
+
+    document.getElementById('clearBtn').onclick = () => {
+      strokes = [];
+      undone = [];
+      bgImage = null;
+      render();
+    };
+
+    imageInput.onchange = (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          bgImage = img;
+          render();
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    };
+
+    document.getElementById('saveBtn').onclick = () => {
+      const link = document.createElement('a');
+      link.download = 'drawing.png';
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    };
+
+    render();
+  </script>
+</body>
+</html>
